@@ -1,0 +1,293 @@
+---
+title: "regresyon analizi"
+author: "gozde sarikus"
+date: "2026-03-19"
+output: html_document
+---
+
+## California Housing Prices Veri Seti Analizi
+
+```{r, message=FALSE, warning=FALSE}
+##Gerekli Paketler
+library(glmnet)
+library(cli)
+library(tidyverse)
+library(modelr)
+library(broom)
+library(ISLR)
+library(pscl)
+library(ggplot2)
+library(dplyr)
+library(mice)
+library(lmtest)
+library(car)
+library(caret)
+library(ggpubr)
+```
+## Verinin Hazirlanmasi ve Hikayesi
+
+```{r, message=FALSE, warning=FALSE}
+housing <- read.csv("~/Downloads/housing.csv")
+nrow(housing)
+names(housing)
+```
+median_house_value(bagimli degisken)<-İlgili bloktaki evlerin ortalama fiyat degeri.
+longitude<-Evlerin bulundugu boylam.
+latitude<-Evlerin bulundugu enlem.
+housing_median_age<-Binalarin ortalama yasi.
+total_rooms<-Toplam oda sayisi.
+total_bedrooms<-Toplam yatak odasi sayisi.
+population<-İlgili blokta yasayan toplam insan sayisi.
+households<-İlgili blokta yasayan toplam hane sayisi.
+median_income<-İlgili blokta yasayan hanelerin ortalama gelir duzeyi.
+ocean_proximity<-İlgili bloklarin okyanusa yakinliklari.
+
+##Egitim-Test Parcalamasi
+```{r, message=FALSE, warning=FALSE}
+set.seed(145)
+index<-sample(1:nrow(housing),0.8*nrow(housing))
+trainset<-housing[index,]
+testset<-housing[-index,]
+```
+##Eksik Veri Kontrolü
+```{r, message=FALSE, warning=FALSE}
+colSums(is.na(trainset))
+md.pattern(trainset)
+trainset$total_bedrooms[is.na(trainset$total_bedrooms)] <-median(trainset$total_bedrooms, na.rm = TRUE)
+colSums(is.na(trainset)) 
+md.pattern(trainset)
+```
+total_bedrooms'ta 207 tane eksik verimiz var. Bu eksiklikleri medyan ile doldurduk.
+
+##Kategorik Degiskenlerin Dönüsturulmesi ve Dummy Degiskeni
+```{r, message=FALSE, warning=FALSE}
+trainset$ocean_proximity <- factor(trainset$ocean_proximity)
+testset$ocean_proximity  <- factor(testset$ocean_proximity)
+levels(trainset$ocean_proximity) 
+model1<-lm(median_house_value~.,data=trainset)
+summary(model1)
+```
+Diger her sey sabitken, "INLAND" (ic kesim) bolgesindeki evler, referans olan "<1H OCEAN" bolgesindeki evlere gore ortalama 39.134 birim daha ucuzdur. "ISLAND" (ada) bolgesindeki evler, referans olan "<1H OCEAN" bolgesine gore ortalama 186.063 birim daha pahalidir. "NEAR BAY" (korfeze yakin) evler, "<1H OCEAN" evlerine gore yaklasik 5.120 birim daha ucuzdur.
+
+##Varsayim Kontrolleri
+```{r, message=FALSE, warning=FALSE,fig.width=7,fig.height=5}
+plot(model1,which=1)
+```
+```{r, message=FALSE, warning=FALSE,fig.width=7,fig.height=5}
+plot(model1,which=2)
+```
+```{r, message=FALSE, warning=FALSE,fig.width=7,fig.height=5}
+plot(model1,which=3)
+```
+```{r, message=FALSE, warning=FALSE,fig.width=7,fig.height=5}
+plot(model1,which=4)
+```
+#1)Normallik Varsayimi
+Hipotez testi ve guven araliklari belirlemek icin onemlidir. Datadaki gozlem sayisi fazlaysa dağilim normale dogru yaklasmaktadır. 
+Normallik kontrolu icin bazi grafikler veya Shapiro testi kullanilir.
+**H0**: Veri normal dağilima sahiptir.
+**H1**: Veri normal dağiiıma sahip degildir.
+```{r, message=FALSE, warning=FALSE}
+shapiro.test(sample(residuals(model1),5000))
+qqnorm(residuals(model1))
+qqline(residuals(model1),col="red",lwd=2)
+hist(residuals(model1))
+```
+Noktalarin kesikli cizgi uzerinde olmasi beklenir. Grafik uc kisimlarda (ozellikle sag ustte) cizgiden ciddi sekilde sapmis.
+Bu grafige bakarak normallik varsayiminin saglanmadiğini soyleyebiliriz.
+```{r, message=FALSE, warning=FALSE}
+model1_log<-lm(log(median_house_value)~.,data=trainset)
+model1_log<-lm(log(median_house_value)~.,data=trainset)
+summary(model1_log)
+qqnorm(residuals(model1_log))
+qqline(residuals(model1_log),col="red",lwd=2)
+model1_sqrt<-lm(sqrt(median_house_value)~.,data=trainset)
+summary(model1_sqrt)
+qqnorm(residuals(model1_sqrt))
+qqline(residuals(model1_sqrt),col="red",lwd=2)
+```
+Modelin hem logaritmasini hem de karekokunu aldik fakat hala yuzde yuz normallige ulasamadik.
+Grafiklerden de goruyoruz ki hala line'dan sapmalar mevcut o yuzden bu modelin normal dagildigini varsayamiyoruz.
+
+#2)Degisken Varyans Durumu
+Degisen varyans durumunda parametre tahmincilerinin varyanslari oldugundan buyuk cikar. Bunun sonucunda t testi sonucu oldugundan kucuk bulunur yani anlamli bir katsayi anlamsiz gibi gorunebilir.
+**H0**:Varyans sabit
+**H1**: Varyans degisken
+```{r, message=FALSE, warning=FALSE}
+bptest(model1)
+plot(model1$fitted.values,residuals(model1),main="Degisken Varyans Kontrolu",xlab="fitted",ylab="residuals")
+abline(h=0,col="red")
+```
+Burada, Breusch-Pagan testine gore p degerimiz 0.05'ten kucuk oldugu icin H0 hipotezi reddedilir. Degisken varyans
+durumu vardir. Bu sorunu cozmek icin de logaritma ve karekok alma donusumleri yapacagiz.
+```{r, message=FALSE, warning=FALSE}
+model11_log<-lm(log(median_house_value)~.,data=trainset)
+bptest(model11_log)
+plot(model11_log$fitted.values,residuals(model11_log),main="Degisken
+     Varyans Kontrolu",xlab="fitted",ylab="residuals")
+abline(h=0,col="red")
+model11_sqrt<-lm(sqrt(median_house_value)~.,data=trainset)
+plot(model11_sqrt$fitted.values,residuals(model11_sqrt),main="Degisken
+     Varyans Kontrolu",xlab="fitted",ylab="residuals")
+abline(h=0,col="red")
+```
+Modelin hem logaritmasini hem de karekokunu aldik fakat sabit varyans durumuna ulasamadik.(heteroskedastisite)
+Grafiklerden de goruyoruz ki hala line'dan sapmalar mevcut o yuzden bu modelin sabit varyansli oldugunu varsayamiyoruz.
+Sag ust kosedeki 15361 numarali nokta oldukca riskli gorunuyor. Cook’s distance sinirlarina yakin veya bu sinirlari zorluyor olabilir.
+
+#3)İliskili Hatalar Varsayimi(Otokorelasyon Varsayimi)
+Hatalarin iliskisiz olmasidir. Eger otokorelasyon varsa modelin guvenilirligi sikintiya dusebilir. Iliski varsa ve pozitif yonluyse modelin uzerine etkisi negatiftir cunku varyanslarin uzerinde dusurucu etki yapar. Iliski negatif yonluyse varyansa sisirici yonde etki eder, olmamasi gereken degiskenin modele eklenmesine neden olur. Otokolerasyon testi icin plota veya durbin-watson testine bakilir.
+**H0**: Otokorelasyon yok
+**H1**: Otokorelasyon var
+```{r, message=FALSE, warning=FALSE}
+dwtest(model1)
+n<-length(residuals(model1))
+plot(tail(residuals(model1),n-1)~head(residuals(model1),n-1),
+     xlab=expression(hat(epsilon)[i]),
+     ylab=expression(hat(epsilon)[i+1]))
+abline(h=0,v=0,col=grey(0.75))
+```
+DW istatistigi 0 ile 4 arasinda deger alir. 2.0 degeri,hatalar arasinda otokorelasyon olmadigini gosteren ideal degerdir. Bu, modelindeki hatalarin birbirinden bagimsiz oldugunu ve bir onceki hatanin bir sonraki hatayi etkilemedigini gosterir. p>0.05 oldugu icin H0 reddedilemez. Otokorelasyon yoktur.
+
+#4)Multicollinearity Varsayimi
+Bagimsiz degiskenlerin birbiriyle iliski olma durumudur. Bu istenmeyen bir durumdur. Cunku bagimli degisken uzerinde birden fazla benzer bilgiyi kullanmak istemeyiz. Bu test icin korelasyon veya Vif testine bakilir. Oncelikle korelasyonlarina bakmak icin tum degisenleri numerik hale getirdik.
+```{r, message=FALSE, warning=FALSE}
+numeric_housing <- housing[sapply(housing, is.numeric)]
+numeric_housing$total_bedrooms[is.na(numeric_housing$total_bedrooms)] <-median(numeric_housing$total_bedrooms, na.rm = TRUE)
+cor(numeric_housing)
+vif(model1)
+```
+longitude, latitude, total_rooms, total_bedrooms, households degiskenlerinin vif degeri >10 oldugu icin burada bir problem mevcuttur. Bir evdeki oda sayisi (total_rooms), yatak odasi sayisi (total_bedrooms) ve hane sayisi (households) dogal olarak birbirine cok paralel hareket eder.
+
+##Aykiri Deger Kontrolu
+```{r, message=FALSE, warning=FALSE}
+standardized_residuals <- rstandard(model1)
+summary(standardized_residuals)
+olcutIndex <- which(abs(standardized_residuals) > 2)
+length(olcutIndex)
+plot(standardized_residuals, ylab = "Standardize Artıklar", xlab = "Gözlem No")
+abline(h = c(-2, 2), col = "red", lty = 2)
+```
+##Cook's Distance
+```{r, message=FALSE, warning=FALSE}
+dist<-cooks.distance(model1) 
+olcut1<-mean(dist)*3  
+olcut2<-4/length(dist)
+olcut1;olcut2
+olcut1index<-which(dist>olcut1)
+olcut2index<-which(dist>olcut2)
+length(olcut1index);length(olcut2index)
+plot(1:length(dist),dist,type="p",ylim=range(dist*c(1,1)))
+plot(1:length(dist),dist,type="p",ylim=range(dist*c(1,0.07)))
+abline(h=olcut1,col="red")
+abline(h=olcut2,col="green")
+outliers<-which(dist>olcut2 & abs(standardized_residuals)>2)
+trainsetrem<-trainset[-outliers,]
+nrow(trainset);nrow(trainsetrem)
+```
+İlk esik genel etkiyi, ikinci sşik literaturde onerilen klasik siniri temsil etmektedir.
+
+##Yeni Model
+```{r, message=FALSE, warning=FALSE}
+model2<-lm(median_house_value~.,data=trainsetrem)
+summary(model2)
+```
+Baslangicta modelin, hedef degiskendeki (bagimli degisken) degisimin %64'unu aciklayabiliyordu. Aykiri degerleri temizledikten sonra bu oran %73'e cikti. Hata kareler toplami (RSS) azaldigi icin standart hatalarin kuculmus olmali. Bu da su demek: Artik modelinin katsayilari daha guvenilir ve modelin yaptigi tahminlerin hata payi daha dusuk.
+```{r, message=FALSE, warning=FALSE}
+model3 <- lm(median_house_value ~ . - ocean_proximity, data=trainsetrem)
+summary(model3)
+housing$ocean_proximity[housing$ocean_proximity=="NEAR OCEAN"]<-"<1H OCEAN"
+housing$ocean_proximity<-as.factor(as.character(housing$ocean_proximity))
+model3.1<-lm(median_house_value~.,data=housing)
+summary(model3.1)
+```
+ocean_proximity modelden cikardigimizda r2 kuculdu.
+Modelde yer alan ocean_proximity (denize yakinlik) degiskeni coklu kategorik (dummy) bir yapidadir.
+Analiz sonuclarina gore 'INLAND', 'ISLAND' ve 'NEAR BAY' kategorileri bagimli degisken uzerinde istatistiksel
+olarak yuksek duzeyde anlamli bir etkiye sahiptir (p<0.001). Ote yandan, 'NEAR OCEAN' kategorisinin p-degeri (0.3), secilen referans kategoriye kiyasla istatistiksel olarak anlamli bir farklilik sergilemedigini gostermektedir.
+Diger modelde ise NEAR OCEAN degiskenini <1H OCEAN kategorisinin icine dahil ederek yeni bir model daha olusturduk.
+
+
+##Yeni Datanın Varsayim Kontrolu
+#Normallik Varsayimi
+```{r, message=FALSE, warning=FALSE}
+qqnorm(residuals(model2), ylab = "Residuals")
+qqline(residuals(model2),col="red",lwd=2)
+hist(residuals(model2))
+```
+Histograma baktigimizda, hatalarin dagiliminin merkezi bir can egrisine oldukca yaklastigini goruyoruz. Verilerin orta kismi kirmizi cizgiyle neredeyse mukemmel bir sekilde ortusuyor. Bu, verinin govdesinin normal dagilim varsayimini yaklasik olarak saglandigi kabul edilmistir.
+#Degisken Varyans Varsayimi
+```{r, message=FALSE, warning=FALSE}
+plot(model2$fitted.values,residuals(model2),main="Degisken Varyans Kontrolu",xlab="fitted",ylab="residuals")
+abline(h=0,col="red")
+bptest(model2)
+plot(model2)
+```
+Hatalarin yayilimi (varyansi) tahmin edilen degerler boyunca daha dengeli bir hale gelmis. Tanimlayici grafikler (Diagnostic Plots) karsilastirildiginda, aykiri degerlerin temizlenmesiyle birlikte modelin degisen varyans (heteroscedasticity) probleminin azaldigi ve hatalarin normal dagilim varsayimina cok daha yakinsadigi gorulmektedir. Ozellikle Residuals vs Leverage grafigindeki iyilesme, model katsayilarinin artik asiri uc degerler tarafindan domine edilmedigini ve daha genellenebilir bir yapiya kavustugunu dogrulamaktadir.
+
+#İliskili Hatalar Varsayimi(Otokorelasyon Varsayimi)
+```{r, message=FALSE, warning=FALSE}
+n<-length(residuals(model2))
+plot(tail(residuals(model2),n-1)~head(residuals(model2),n-1),
+     xlab=expression(hat(epsilon)[i]),
+     ylab=expression(hat(epsilon)[i+1]))
+abline(h=0,v=0,col=grey(0.75))
+dwtest(model2)
+```
+Istatistiksel olarak DW degerinin 2.00 civarinda olmasi, hatalar arasinda otokorelasyon olmadigini (hatalarin birbirinden bagimsiz oldugunu) gosterir. Her iki modelinde de bu deger 2'ye neredeyse tam esittir. Bu, modelin temel varsayimlarindan biri olan "hatalarin bagimsizligi" kriterinin her iki durumdada mukemmel sekilde saglandigini gosterir Her iki p-degeri de 0.05 anlamlilik duzeyinden cok daha buyuktur (p>0.05). Bu durum, "Hatalar arasinda otokorelasyon yoktur" seklindeki Sifir Hipotezini reddedemedigimiz anlamina gelir.
+
+#Multicollinearity Varsayimi
+```{r, message=FALSE, warning=FALSE}
+numeric_housing <- housing[sapply(housing, is.numeric)]
+cor(numeric_housing)
+vif(model2)
+```
+Aykiri degerleri temizlemek (Model 2) VIF degerlerini dusurmemis, hatta cok hafifce artirmis. Bu cok normaldir; cunku coklu dogrusallik verideki aykiri degerlerle degil, degiskenlerin birbirini nasil acikladigiyla ilgilidir. Aykiri degerler temizlenince degiskenler arasindaki o "kemiklesmis" iliski daha da netlesmis. 
+Degisken Eleme: Birbirine cok benzeyenlerden birini modelden cikar. Ornegin; total_bedrooms ve households degiskenlerinden sadece birini tut. Genelde households cikarilir cunku total_rooms zaten evin buyuklugu hakkinda bilgi verir.
+```{r, message=FALSE, warning=FALSE}
+model4<-lm(median_house_value ~ longitude + latitude + 
+             housing_median_age + total_rooms + population + 
+             median_income + ocean_proximity, 
+           data = trainsetrem)
+summary(model4)
+vif(model4)
+```
+Degiskenler arasindaki coklu dogrusallik (multicollinearity) problemini gidermek amaciyla VIF degerleri yuksek olan total_bedrooms ve households degiskenleri modelden cikarilmistir. Bu islem sonucunda Duzeltilmis R-kare degerinde 0.73ten 0.70e sinirli bir dusus gozlenmis olsa da, VIF degerlerinin kritik esiklerin altina inmesiyle model katsayilarinin standart hatalari kuculmus ve parametre tahminlerinin guvenilirligi artmistir. Bu durum, modelin daha sade ve genellenebilir bir yapiya kavustugunu gostermektedir.
+
+#Tahminler ve Model Performansi
+```{r, message=FALSE, warning=FALSE}
+tahmin1<-predict(model1,testset)  #aykiri degerler dahil iken
+tahmin2<-predict(model2,testset)  #aykiri degerler cikarilmis
+sum(is.na(testset))
+testset$total_bedrooms[is.na(testset$total_bedrooms)] <-median(trainset$total_bedrooms, na.rm = TRUE)
+
+# Aykırılı Model için
+rmse1 <- RMSE(tahmin1, testset$median_house_value, na.rm = TRUE)
+mae1 <- MAE(tahmin1, testset$median_house_value, na.rm = TRUE)
+R1<-R2(tahmin1,testset$median_house_value,na.rm=TRUE)
+# Aykırısız Model için
+rmse2 <- RMSE(tahmin2, testset$median_house_value, na.rm = TRUE)
+mae2 <- MAE(tahmin2, testset$median_house_value, na.rm = TRUE)
+R2<-R2(tahmin2,testset$median_house_value,na.rm=TRUE)
+data<-(data.frame(Model = c("Aykırılı", "Aykırısız"), RMSE = c(rmse1, rmse2), MAE = c(mae1, mae2),R2=c(R1,R2)))
+data
+```
+MAE, hatalarin mutlak degerine bakar. Aykirilari temizleyince modelin, veri setinin "cogunlugunu olusturan normal evleri" tahmin etme yetenegi artmis. Yani model, siradan bir ev icin ortalama 755 birim (dolar) daha az hata yapiyor. Bu acidan 2. Model daha iyi. 
+RMSE, buyuk hatalari karesini alarak cezalandirir.model egitim sirasinda uc degerleri gormedigi icin, test setinde karsisina cikan aykiri degerlere karsi dayanikliligi azalmistir. RMSE metrigi buyuk hatalara karsi daha hassas oldugundan, test setindeki bu birkac aykiri deger uzerindeki yuksek sapma, RMSE degerinin artmasina neden olmustur.
+Aykirili model, verideki degisimin %65'ini aciklarken, aykirisiz model %64.6'sini acikliyor. Fark cok az ama "Aykirili" model veriyi bir tik daha iyi temsil ediyor.
+```{r, message=FALSE, warning=FALSE}
+model_karsilastirma <- data.frame(
+  Model = c("Model 1 (Aykırılı)", 
+            "Model 2 (Aykırısız)", 
+            "Model 3 (Çıkarılmış Değişken)", 
+            "Model 4 (Başka Çıkarılmış Değişkenler)"),
+  # Aşağıdaki satırlara model4 eklendi
+  AIC = c(AIC(model1), AIC(model2), AIC(model3), AIC(model4)), 
+  BIC = c(BIC(model1), BIC(model2), BIC(model3), BIC(model4))
+)
+
+model_karsilastirma
+```
+AIC ve BIC sonuclari incelendiginde, Model 2, Model 3'un ve Model 4'un Model 1'e kiyasla daha dusuk bilgi kriterlerine sahip oldugu gorulmektedir. Bu durum, aykiri degerlerin cikarilmasi ve degisken eleme islemlerinin modelin aciklayiciligini korurken karmasikligini azalttigini gostermektedir. 
+AIC -> tahmin basarisi 
+BIC -> model sadeligi
